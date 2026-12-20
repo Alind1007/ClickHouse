@@ -17,7 +17,7 @@ ClickHouse [is fast](/get-started/about/why-clickhouse-is-so-fast) not just for 
 
 This makes data writes lightweight and [highly efficient](/get-started/about/why-clickhouse-is-so-fast#storage-layer-concurrent-inserts-are-isolated-from-each-other).
 
-To control the number of parts per table and implement ② above, ClickHouse continuously merges ([per partition](/concepts/core-concepts/partitions#per-partition-merges)) smaller parts into larger ones in the background until they reach a compressed size of approximately [~150 GB](/reference/settings/merge-tree-settings/max-bytes#max_bytes_to_merge_at_max_space_in_pool).
+To control the number of active parts, ClickHouse combines eligible smaller parts into larger ones in the background. Merges happen [within each partition](/concepts/core-concepts/partitions#per-partition-merges).
 
 The following diagram sketches this background merge process:
 
@@ -34,6 +34,14 @@ The following diagram sketches this background merge process:
 <br/>
 
 The `merge level` of a part is incremented by one with each additional merge. A level of `0` means the part is new and hasn't been merged yet. Parts that were merged into larger parts are marked as [inactive](/reference/system-tables/parts) and finally deleted after a [configurable](/reference/settings/merge-tree-settings/other#old_parts_lifetime) time (8 minutes by default). Over time, this creates a **tree** of merged parts. Hence the name [merge tree](/reference/engines/table-engines/mergetree-family/index) table.
+
+## How ClickHouse selects parts to merge {#how-clickhouse-selects-parts-to-merge}
+
+By default, ClickHouse uses the simple [merge selector](/reference/settings/merge-tree-settings/merge-selector#merge_selector_algorithm) for regular background merges. The selector considers consecutive ranges of active parts in part order within a partition. It weighs the number of parts a merge will remove against how much data it will have to rewrite. For example, several similarly sized parts can be a better candidate than a small part next to a much larger one.
+
+A range that is not eligible now may qualify as its parts age or as more parts accumulate in the partition. The total size of the source parts must also fit within the current merge budget. [`max_bytes_to_merge_at_max_space_in_pool`](/reference/settings/merge-tree-settings/max-bytes#max_bytes_to_merge_at_max_space_in_pool) sets the upper limit when the background pool has room (150 GiB by default). A busier pool or less available disk space can lower that limit.
+
+Merge selection is a heuristic and can change between versions. It does not guarantee when parts will merge or that every partition will eventually have a single active part.
 
 ## Monitoring merges {#monitoring-merges}
 In the [what are table parts](/concepts/core-concepts/parts) example, we [showed](/concepts/core-concepts/parts#monitoring-table-parts) that ClickHouse tracks all table parts in the [parts](/reference/system-tables/parts) system table. We used the following query to retrieve the merge level and the number of stored rows per active part of the example table:
